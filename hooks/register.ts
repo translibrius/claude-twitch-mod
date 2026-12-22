@@ -1,12 +1,16 @@
 import type { EngineInterface, Register } from 'claude-code'
 
+import { splitBlocks } from './blocks'
+import { drawBlocks } from './draw'
 import { emotify, padFor } from './emotify'
+import { findTable, strikeLookup } from './strikes'
 
 const PACK = 'https://github.com/translibrius/claude-twitch-mod/releases/latest/download'
 const MARK = 'twitch-emotes'
 const PROMPT_EMOTES = 150
 
 type Pack = { cells: number; glyphs: Record<string, string> }
+type Font = { path: string; images: number; find: ReturnType<typeof strikeLookup> }
 
 // wezterm.lua in the data dir. The user's config calls it once; everything that can change
 // lives here so the config never needs a second edit. It watches `generation`, which
@@ -39,6 +43,8 @@ let dir: string | undefined
 let pack: Pack | undefined
 let hasFont: boolean | undefined
 let isOn: boolean | undefined
+let font: Promise<Font> | undefined
+let pngs = new Map<string, string>()
 
 async function dataDir($: EngineInterface): Promise<string> {
   if (dir === undefined) {
@@ -57,6 +63,11 @@ async function loadPack($: EngineInterface): Promise<Pack | undefined> {
   return pack
 }
 
+async function switchedOn($: EngineInterface): Promise<boolean> {
+  isOn ??= ((await $.store.get('isOn')) ?? true) === true
+  return isOn
+}
+
 async function zedReady($: EngineInterface): Promise<boolean> {
   try {
     await $.fs.read(`${await dataDir($)}/zed.json`)
@@ -66,12 +77,38 @@ async function zedReady($: EngineInterface): Promise<boolean> {
   }
 }
 
+/** On, and in a terminal that can draw the font. */
 async function enabled($: EngineInterface): Promise<boolean> {
   // wezterm draws the CBDT font, Zed its own COLR build (tool/zedfont.py). Elsewhere it could be tofu
   const term = await $.env.get('TERM_PROGRAM')
   hasFont ??= term === 'WezTerm' || (term === 'zed' && (await zedReady($))) || (await $.store.get('anyTerminal')) === true
-  isOn ??= ((await $.store.get('isOn')) ?? true) === true
-  return hasFont && isOn
+  return (await switchedOn($)) && hasFont
+}
+
+async function openFont($: EngineInterface): Promise<Font> {
+  const d = await dataDir($)
+  const path = `${d}/font-${(await $.fs.read(`${d}/generation`)).trim()}/TwitchEmotes.ttf`
+  const bytes = async (offset: number, length: number) =>
+    Uint8Array.from(atob((await $.fs.read(path, { as: 'bytes', offset, length })).base64), c => c.charCodeAt(0))
+  const head = await bytes(0, 1024)
+  const cblc = findTable(head, 'CBLC')
+  return { path, images: findTable(head, 'CBDT').offset, find: strikeLookup(await bytes(cblc.offset, cblc.length)) }
+}
+
+/** The emote's PNG as base64, read out of the font (5 MB, so only the few KB asked for). */
+async function loadPng($: EngineInterface, name: string, glyph: string): Promise<void> {
+  const cache = pngs
+  if (cache.has(name)) return
+  try {
+    const { path, images, find } = await (font ??= openFont($))
+    const at = find(glyph)
+    if (at === undefined) throw new Error('font older than emotes.json')
+    const { base64 } = await $.fs.read(path, { as: 'bytes', offset: images + at.offset, length: at.length })
+    if (base64.startsWith('iVBORw0KGg')) cache.set(name, base64) // the PNG signature
+  } catch {
+    // Another session may have added an emote and deleted this font: look again on the next draw
+    font = undefined
+  }
 }
 
 /** First run: pull the prebuilt font pack. $.fs only writes text, so curl does the binary. */
@@ -145,6 +182,8 @@ async function runTool($: EngineInterface, script: string, args: readonly string
 async function addEmote($: EngineInterface, args: readonly string[]): Promise<string> {
   const { ok, said } = await runTool($, 'emotefont.py', ['add', ...args])
   if (ok) {
+    font = undefined
+    pngs = new Map()
     await loadPack($)
     $.ui.invalidate('ui.render')
   }
@@ -250,14 +289,22 @@ export const register: Register = on => {
 
   on('prompt.compose', async ($, e, next) => {
     const composed = await next(e)
-    if (!(await enabled($))) return composed
+    const inTerminal = await enabled($)
+    // The app may not have attached yet when the first prompt is composed, hence the env var
+    const inApp = (await switchedOn($)) && (e.surfaces.includes('desktop') || (await $.env.get('CLAUDE_CODE_ENTRYPOINT')) === 'claude-desktop')
+    if (!inTerminal && !inApp) return composed
     const stored = await $.store.get('promptEmotes')
     const n = typeof stored === 'number' ? stored : PROMPT_EMOTES
     const names = Object.keys((pack ?? (await loadPack($)))?.glyphs ?? {}).slice(0, n)
     if (names.length === 0) return composed
     const text =
-      'This terminal draws Twitch emotes as inline images: an emote name written as its own word, ' +
-      'spelled and cased exactly, outside of code, shows as the emote. Where your instructions or the ' +
+      (inTerminal
+        ? 'This terminal draws Twitch emotes as inline images: an emote name written as its own word, ' +
+          'spelled and cased exactly, outside of code, shows as the emote. '
+        : 'This app draws Twitch emotes as images: an emote name spelled and cased exactly, as the last word ' +
+          'of a plain paragraph with no punctuation after it, shows as the emote. Mid-sentence, in lists, ' +
+          'tables, quotes and headings it stays a plain word. ') +
+      'Where your instructions or the ' +
       'conversation call for Twitch-chat tone you can use them as a chatter would (one at the end of a ' +
       'line, not a wall). Do not start using them in conversations that are not already in that tone. ' +
       'An emote that is not in the font can be added with the add_emote tool, by its exact 7TV name. ' +
@@ -266,6 +313,17 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+    // A summary row carries a mark of the engine's that a tree of our own would lose
+    if (e.surface === 'desktop' && e.props.isSummary !== true && (await switchedOn($))) {
+      const glyphs = (pack ?? (await loadPack($)))?.glyphs ?? {}
+      const wanted = splitBlocks(e.props.text, name => Object.hasOwn(glyphs, name))
+      if (wanted === undefined) return next(e)
+      await Promise.all([...new Set(wanted.flatMap(b => b.emotes))].map(name => loadPng($, name, glyphs[name]!)))
+      // Cut again by what loaded, so an emote without a picture stays in the text as its name
+      const blocks = splitBlocks(e.props.text, name => pngs.has(name))
+      if (blocks === undefined) return next(e)
+      return drawBlocks($.ui.resolve(e), blocks, pngs)
+    }
     if (e.surface !== 'terminal' || !(await enabled($))) return next(e)
     const p = pack ?? (await loadPack($))
     if (p === undefined) return next(e)
