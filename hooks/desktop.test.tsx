@@ -200,10 +200,13 @@ test('a paragraph that may wrap is handed over word by word', async () => {
   const words = (text: string) => flowWords(text)?.map(w => w.replace('&#8203;', '|').replace('&nbsp;', ''))
   expect(words('gg **all in** *one* `cargo x ship` [the docs](https://x.y/z), ok?')).toEqual(
     ['gg', '**all**', '**in**', '*one*', '`cargo x ship`', '[the docs](https://x.y/z),', 'ok?'])
+  // Only what is drawn counts as length, not the address
+  const link = `[the session](#local_${'0'.repeat(36)})`
+  expect(words(`ask ${link} ok`)).toEqual(['ask', link, 'ok'])
   // Alone on a line these would turn into a list, a heading, a quote
   expect(words('a - b 1. c # d')).toEqual(['a', '|-', 'b', '|1.', 'c', '|#', 'd'])
   expect(words("it's 5.5M (gp) + tax, no?")).toEqual(["it's", '|5.5M', '|(gp)', '|+', 'tax,', 'no?'])
-  for (const odd of ['a\nb', 'a snake_case b', 'a **b', 'a **b `c` d** e', 'x < y', 'R&D', 'a ~~b~~', '\\*a', 'x '.repeat(200), `\`${'c'.repeat(50)}\``]) {
+  for (const odd of ['a\nb', 'a snake_case b', 'a **b', 'a **b `c` d** e', 'x < y', 'R&D', 'a ~~b~~', '\\*a', 'x '.repeat(200), `\`${'c'.repeat(50)}\``, `[${'long '.repeat(10)}name](https://x.y)`]) {
     expect(flowWords(odd)).toBeUndefined()
   }
 })
