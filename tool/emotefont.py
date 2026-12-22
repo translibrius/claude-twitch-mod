@@ -7,6 +7,8 @@
 
   emotefont.py build [--top N] [--ffz N]   fetch core.txt + the most used 7TV / FFZ emotes, build
   emotefont.py add NAME [URL] [@FRAME]     add one emote (looked up on 7TV by name unless URL given)
+  emotefont.py add https://7tv.app/emotes/ID   the same, by its 7TV page
+  emotefont.py channel LOGIN               add a Twitch channel's 7TV, BTTV and FFZ emotes
   emotefont.py list                        names the font has
   emotefont.py anim                        pack the animations the desktop app plays (build and add do it too)
 
@@ -26,7 +28,7 @@ Everything lands in ~/.twitch-emotes (or $TWITCH_EMOTES_DIR):
   block.txt               names you never want swapped, one per line
   anim.bin, anim.json     film strips of the animated emotes, see make_strip
 """
-import argparse, hashlib, io, json, math, os, re, sys, urllib.parse, urllib.request
+import argparse, hashlib, io, json, math, os, re, sys, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -94,6 +96,85 @@ def find_7tv(name):
         if item["name"] == name:
             return seventv_url(item)
     return None
+
+
+SEVENTV_ID = r"[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{24}"
+# Sexual, rapid flashing, edgy, not allowed on Twitch (SevenTV/Common type.emote.go)
+SEVENTV_FLAGGED = 1 << 16 | 1 << 17 | 1 << 18 | 1 << 24
+
+
+def ask(url):
+    """JSON, or None for a 404."""
+    try:
+        return json.loads(http(url))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise
+
+
+def emote_7tv(link):
+    """(name, url) of a 7tv.app/emotes/<id> link, None if it is not one."""
+    m = re.fullmatch(rf"(?:https?://)?(?:www\.|old\.)?7tv\.app/emotes/({SEVENTV_ID})/?(?:[?#].*)?", link)
+    if not m:
+        return None
+    e = ask(f"https://7tv.io/v3/emotes/{m[1]}")
+    if not e or not re.fullmatch(r"\S{1,100}", str(e.get("name"))):
+        sys.exit("7TV has no emote at that link")
+    return e["name"], f"https://cdn.7tv.app/emote/{m[1]}/2x.webp"
+
+
+def channel_emotes(login):
+    """(display name, [(name, url)], how many were flagged, [services that did not answer]).
+
+    URLs are built from checked ids, never taken from the answers.
+    """
+    down, emotes, flagged = [], {}, 0
+
+    def service(name, url):
+        try:
+            return ask(url) or {}
+        except (OSError, ValueError):  # URLError and timeouts are OSErrors, broken JSON a ValueError
+            down.append(name)
+            return {}
+
+    def take(name, url, ok=True):
+        nonlocal flagged
+        if not ok:
+            flagged += 1
+        elif isinstance(name, str):
+            emotes.setdefault(name, url)
+
+    # 7TV and BTTV only know the numeric Twitch id. FFZ has it for channels it knows
+    room = service("FFZ", f"https://api.frankerfacez.com/v1/room/{login}")
+    twitch, title = (room.get("room") or {}).get("twitch_id"), (room.get("room") or {}).get("display_name")
+    if not isinstance(twitch, int):
+        try:
+            users = ask(f"https://api.ivr.fi/v2/twitch/user?login={login}")
+        except (OSError, ValueError) as e:
+            sys.exit(f"could not look up the channel ({e}). Offline?")
+        if not users:
+            sys.exit(f"there is no Twitch channel called {login}")
+        twitch, title = int(users[0]["id"]), users[0].get("displayName")
+
+    user = service("7TV", f"https://7tv.io/v3/users/twitch/{twitch}")
+    for e in (user.get("emote_set") or {}).get("emotes") or []:
+        data = e.get("data") or {}
+        if re.fullmatch(SEVENTV_ID, str(e.get("id"))):
+            # Unlisted means 7TV's moderators did not approve it
+            take(e.get("name"), f"https://cdn.7tv.app/emote/{e['id']}/2x.webp",
+                 not data.get("flags", 0) & SEVENTV_FLAGGED and data.get("listed") is not False)
+    user = service("BTTV", f"https://api.betterttv.net/3/cached/users/twitch/{twitch}")
+    for e in (user.get("channelEmotes") or []) + (user.get("sharedEmotes") or []):
+        if re.fullmatch(r"[0-9a-f]{24}", str(e.get("id"))):
+            take(e.get("code"), f"https://cdn.betterttv.net/emote/{e['id']}/2x.webp")
+    for s in (room.get("sets") or {}).values():
+        for e in s.get("emoticons") or []:
+            if isinstance(e.get("id"), int):
+                size = 2 if "2" in (e.get("urls") or {}) else 1
+                take(e.get("name"), f"https://cdn.frankerfacez.com/emote/{e['id']}/{'animated/' if e.get('animated') else ''}{size}",
+                     not e.get("hidden") and not e.get("modifier"))
+    return title or login, list(emotes.items()), flagged, down
 
 
 def read_list(path):
@@ -364,7 +445,10 @@ def write_outputs(data, registry, cfg):
         block_file.write_text("# Emote names to never swap, one per line\n", encoding="utf-8")
     blocked = {l.strip() for l in block_file.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")}
     glyphs = {e["name"]: chr(FIRST_CP + i) for i, (e, png) in enumerate(zip(registry, pngs)) if png and e["name"] not in blocked}
-    # Registry order is core first, then by popularity: the mod tells the model about the head of it
+    # The mod tells the model about the head of this. Registry order is core first, then by popularity, and
+    # can't change (it is the codepoint), so what the user added is moved to the front here, latest first
+    added = {e["name"]: e.get("added", 0) for e in registry}
+    glyphs = dict(sorted(glyphs.items(), key=lambda kv: -added[kv[0]]))
     (data / "emotes.json").write_text(json.dumps({"cells": cells, "glyphs": glyphs}, ensure_ascii=False), encoding="utf-8")
     (data / "registry.json").write_text(json.dumps(registry, indent=0), encoding="utf-8")
     print(f"{len(glyphs)} emotes in the font ({out.stat().st_size / 1048576:.1f} MiB)")
@@ -382,6 +466,14 @@ def upsert(registry, name, src, frame, override):
     return True
 
 
+def mark_added(registry, names):
+    """Puts these at the front of what the model hears about."""
+    stamp = 1 + max((e.get("added", 0) for e in registry), default=0)
+    for e in registry:
+        if e["name"] in names:
+            e["added"] = stamp
+
+
 def main():
     ap = argparse.ArgumentParser(description="Build the Twitch emote font")
     ap.add_argument("--dir", type=Path, default=Path(os.environ.get("TWITCH_EMOTES_DIR") or Path.home() / ".twitch-emotes"),
@@ -393,8 +485,10 @@ def main():
     b.add_argument("--cell-aspect", type=float, help="your terminal cell's width / height (default 0.46; only moves the emote a pixel or two)")
     b.add_argument("--offline", action="store_true", help="rebuild from the registry, fetch nothing new")
     a = sub.add_parser("add", help="add one emote")
-    a.add_argument("name")
+    a.add_argument("name", help="its exact 7TV name, or its 7tv.app link")
     a.add_argument("rest", nargs="*", metavar="URL|@FRAME")
+    c = sub.add_parser("channel", help="add the 7TV, BTTV and FFZ emotes of a Twitch channel")
+    c.add_argument("login")
     sub.add_parser("list", help="print the emote names")
     sub.add_parser("anim", help="pack the animations that are missing")
     args = ap.parse_args()
@@ -416,6 +510,9 @@ def main():
     if args.cmd == "add":
         src = next((r for r in args.rest if not r.startswith("@")), None)
         frame = next((int(r[1:]) for r in args.rest if r.startswith("@")), None)
+        by_link = emote_7tv(args.name) if not src else None
+        if by_link:
+            args.name, src = by_link
         src = src or find_7tv(args.name)
         if not src:
             sys.exit(f"no emote called exactly {args.name!r} on 7TV (names are case sensitive); pass a URL")
@@ -423,11 +520,40 @@ def main():
             print(f"{args.name} was already in, source updated")
         else:
             print(f"added {args.name}")
+        mark_added(registry, {args.name})
         write_outputs(data, registry, cfg)
         # The new one, plus all others if this pack has no animations yet: a half-filled index would
         # keep the mod from downloading the rest
         todo = missing_anims(data, registry)
         write_anims(data, todo + [e for e in registry if e["name"] == args.name and e not in todo])
+        return
+
+    if args.cmd == "channel":
+        m = re.fullmatch(r"(?:(?:https?://)?(?:www\.|m\.)?twitch\.tv/|@)?(\w{1,25})/?", args.login, re.ASCII)
+        if not m:
+            sys.exit(f"{args.login!r} is not a Twitch channel name")
+        title, found, flagged, down = channel_emotes(m[1].lower())
+        words = Words(data)
+        blocked = {l.strip() for l in (data / "block.txt").read_text(encoding="utf-8").splitlines()} if (data / "block.txt").exists() else set()
+        picked = {name: src for name, src in found if words.looks_like_emote(name) and name not in blocked}
+        also = f"; {' and '.join(down)} did not answer, run it again later for those" if down else ""
+        if not picked:
+            sys.exit(f"no emotes to add from {title}{also}")
+        have = {e["name"]: e for e in registry}
+        changed = set()
+        for name, src in picked.items():
+            old = have.get(name)
+            # Same 7TV or BTTV emote in another size: keep ours, core.txt picked its frame by hand
+            if old and old["src"].rsplit("/", 1)[0] == src.rsplit("/", 1)[0]:
+                continue
+            upsert(registry, name, src, None, override=True)
+            changed.add(name)
+        mark_added(registry, set(picked))
+        write_outputs(data, registry, cfg)
+        todo = missing_anims(data, registry)
+        write_anims(data, todo + [e for e in registry if e["name"] in changed and e not in todo])
+        print(f"{len(picked)} emotes from {title}, {len(changed)} of them new here. "
+              f"Left out {len(found) - len(picked)} that read as ordinary words or are blocked, and {flagged} that are flagged{also}")
         return
 
     if args.cell_aspect:

@@ -9,6 +9,23 @@ const PACK = 'https://github.com/translibrius/claude-twitch-mod/releases/latest/
 const MARK = 'twitch-emotes'
 const PROMPT_EMOTES = 150
 
+// Goes into every session's prompt, so every word costs. `off` leaves the tone to the user's own instructions
+const LIMITS =
+  'Only in chat replies: never in code, comments, commit messages, PRs, documents, files or text meant for someone else. ' +
+  'Answers stay correct and complete, bad news and errors are said plainly, and you drop the act when the topic is ' +
+  "serious or the person seems upset. The user's own instructions win over this. No slurs, no race-coded emotes. "
+const TONES = {
+  chat:
+    'In casual replies, talk like a Twitch chatter: short, a bit of slang, usually one emote as a tone tag at the ' +
+    `end of a line, never a wall. ${LIMITS}`,
+  light: `Keep your normal voice, with an emote at the end of a line now and then where it fits. ${LIMITS}`,
+  off:
+    'Where your instructions or the conversation call for Twitch-chat tone you can use them as a chatter would ' +
+    `(one at the end of a line, not a wall). Do not start using them in conversations that are not already in that tone. ${LIMITS}`,
+}
+type Tone = keyof typeof TONES
+const isTone = (x: unknown): x is Tone => typeof x === 'string' && Object.hasOwn(TONES, x)
+
 type Pack = { cells: number; glyphs: Record<string, string> }
 /** name -> [offset in anim.bin, length, frames, ms], [] for an emote that does not move */
 type Anims = Record<string, number[]>
@@ -43,6 +60,8 @@ const hookLine = (dir: string, config: string) =>
 // Module variables die on reload; everything here is re-read from disk, env or the store.
 let dir: string | undefined
 let pack: Pack | undefined
+// Whether this session's instructions have gone through here. An organization's guard can skip the hook
+let hasComposed = false
 let hasFont: boolean | undefined
 let isOn: boolean | undefined
 let font: Promise<Font> | undefined
@@ -70,6 +89,11 @@ async function loadPack($: EngineInterface): Promise<Pack | undefined> {
 async function switchedOn($: EngineInterface): Promise<boolean> {
   isOn ??= ((await $.store.get('isOn')) ?? true) === true
   return isOn
+}
+
+async function tone($: EngineInterface): Promise<Tone> {
+  const stored = await $.store.get('tone')
+  return isTone(stored) ? stored : 'chat'
 }
 
 async function zedReady($: EngineInterface): Promise<boolean> {
@@ -217,8 +241,9 @@ async function runTool($: EngineInterface, script: string, args: readonly string
   return { ok: false, said: said || 'Building the font needs Python: install uv (https://docs.astral.sh/uv), or Python with `pip install fonttools pillow`.' }
 }
 
-async function addEmote($: EngineInterface, args: readonly string[]): Promise<string> {
-  const { ok, said } = await runTool($, 'emotefont.py', ['add', ...args])
+/** `add NAME|LINK [URL] [@FRAME]` or `channel LOGIN`: both build a new font, so everything read from the old one goes. */
+async function growPack($: EngineInterface, args: readonly string[]): Promise<string> {
+  const { ok, said } = await runTool($, 'emotefont.py', args)
   if (ok) {
     font = undefined
     pngs = new Map()
@@ -242,8 +267,8 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'emotes',
-      description: 'Twitch emotes: setup, on/off, list, add NAME [URL], prompt N',
-      argumentHint: '[setup|on|off|list|add NAME|prompt N|any-terminal on|off]',
+      description: 'Twitch emotes: setup, on/off, list, add NAME [URL], channel NAME, tone chat/light/off, prompt N',
+      argumentHint: '[setup|on|off|list|add NAME|channel NAME|tone chat,light,off|prompt N|any-terminal on|off]',
     })
     // Not deferred: a tool the model has to go searching for is a tool it never calls
     await $.tool.register({
@@ -290,7 +315,7 @@ export const register: Register = on => {
     if (url !== undefined && (typeof url !== 'string' || !(url.startsWith('https://') || url.startsWith('http://')) || url.split(/\s/).length > 1)) {
       return { result: 'url must be a single http(s) URL', isError: true }
     }
-    return { result: await addEmote($, url === undefined ? [name] : [name, url]) }
+    return { result: await growPack($, url === undefined ? ['add', name] : ['add', name, url]) }
   })
 
   on('command.run', { command: 'emotes' }, async ($, e) => {
@@ -299,8 +324,12 @@ export const register: Register = on => {
       case 'setup':
         return { text: await setup($) }
       case 'add':
-        if (rest.length === 0) return { text: 'Usage: /emotes add NAME [URL] [@FRAME]   (NAME as it is spelled on 7TV, case and all)' }
-        return { text: await addEmote($, rest) }
+        if (rest.length === 0) return { text: 'Usage: /emotes add NAME [URL] [@FRAME]   (NAME as it is spelled on 7TV, case and all, or its 7tv.app link)' }
+        return { text: await growPack($, ['add', ...rest]) }
+      case 'channel':
+        // It lands in an argv: letters, digits, _ and what a twitch.tv link is made of
+        if (rest.length !== 1 || !/^[\w@][\w@:/.]*$/.test(rest[0]!)) return { text: 'Usage: /emotes channel NAME   (a Twitch channel: adds its 7TV, BTTV and FFZ emotes, takes about a minute)' }
+        return { text: await growPack($, ['channel', rest[0]!]) }
       case 'list': {
         const names = Object.keys((await loadPack($))?.glyphs ?? {})
         return { text: `${names.length} emotes: ${names.join(' ')}` }
@@ -310,6 +339,21 @@ export const register: Register = on => {
         if (!Number.isInteger(n) || n < 0) return { text: `Claude is told about the first ${(await $.store.get('promptEmotes')) ?? PROMPT_EMOTES} emotes. /emotes prompt N changes that, 0 tells it nothing.` }
         await $.store.set('promptEmotes', n)
         return { text: `Claude will be told about ${n} emotes from the next session on.` }
+      }
+      case 'tone': {
+        const wanted = rest[0]
+        if (!isTone(wanted)) {
+          return {
+            text: `Tone is ${await tone($)}. /emotes tone chat: Claude talks like Twitch chat. light: its normal voice, an emote now and then. off: only when you or your own instructions ask for it.`,
+          }
+        }
+        await $.store.set('tone', wanted)
+        // prompt.compose runs for every prompt the engine sends, and its answer is not one the engine keeps
+        return {
+          text:
+            `Tone is ${wanted}, from your next message on.` +
+            (hasComposed ? '' : ' No change? On Team and Enterprise logins, and on machines an organization manages, Claude Code keeps mods out of its instructions. Ask for the tone in your own CLAUDE.md there.'),
+        }
       }
       case 'any-terminal':
         hasFont = undefined
@@ -325,11 +369,12 @@ export const register: Register = on => {
         $.ui.invalidate('ui.render')
         return { text: `Twitch emotes ${isOn ? 'on' : 'off'}.` }
       default:
-        return { text: 'Usage: /emotes [setup | on | off | list | add NAME [URL] | prompt N | any-terminal on|off]' }
+        return { text: 'Usage: /emotes [setup | on | off | list | add NAME [URL] | channel NAME | tone chat|light|off | prompt N | any-terminal on|off]' }
     }
   })
 
   on('prompt.compose', async ($, e, next) => {
+    hasComposed = true
     const composed = await next(e)
     const inTerminal = await enabled($)
     // The app may not have attached yet when the first prompt is composed, hence the env var
@@ -346,9 +391,7 @@ export const register: Register = on => {
         : 'This app draws Twitch emotes as images: an emote name spelled and cased exactly, as the last word ' +
           'of a plain paragraph with no punctuation after it, shows as the emote. Mid-sentence, in lists, ' +
           'tables, quotes and headings it stays a plain word. ') +
-      'Where your instructions or the ' +
-      'conversation call for Twitch-chat tone you can use them as a chatter would (one at the end of a ' +
-      'line, not a wall). Do not start using them in conversations that are not already in that tone. ' +
+      TONES[await tone($)] +
       'An emote that is not in the font can be added with the add_emote tool, by its exact 7TV name. ' +
       `The most used ones: ${names.join(' ')}`
     return { sections: [...composed.sections, { id: 'twitch-emotes:emotes', text, scope: 'session' }] }

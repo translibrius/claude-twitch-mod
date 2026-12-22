@@ -118,3 +118,65 @@ test('the model can add an emote, and junk names never reach the command line', 
   }
   expect(ran.length).toBe(before)
 })
+
+test('/emotes channel hands the name to the font tool and draws from the new pack, and refuses anything that is not a name', async ($, on) => {
+  mock.env(on, { TERM_PROGRAM: 'WezTerm', HOME: '/home/baj' })
+  mock.store(on)
+  on('prompt.compose', () => ({ sections: [] }))
+  let glyphs: Record<string, string> = GLYPHS
+  on('fs.read', () => ({ value: JSON.stringify({ cells: 3, glyphs }) }))
+  const ran: string[][] = []
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    glyphs = { xqcL: 'X', ...GLYPHS }
+    return { value: { exitCode: 0, stdout: '1 emotes from xQc', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  const emotes = (args: string) => $.command.run({ command: 'emotes', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+  for (const bad of ['channel', 'channel --dir', 'channel a b', 'channel -x', 'channel $(x)']) expect(JSON.stringify(await emotes(bad))).toContain('Usage')
+  expect(ran.length).toBe(0)
+  expect(JSON.stringify(await emotes('channel xqc'))).toContain('1 emotes from xQc')
+  expect(ran.at(-1)!.slice(-2)).toEqual(['channel', 'xqc'])
+  await emotes('channel https://www.twitch.tv/xqc')
+  expect(ran.at(-1)!.at(-1)).toBe('https://www.twitch.tv/xqc')
+  const { sections } = await $.prompt.compose({ model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })
+  expect(sections[0]!.text).toContain('The most used ones: xqcL KEKW')
+})
+
+test('/emotes tone: chat unless told otherwise, kept, and every mode has the limits', async ($, on) => {
+  mock.env(on, { TERM_PROGRAM: 'WezTerm', HOME: '/home/baj' })
+  mock.store(on)
+  on('fs.read', () => ({ value: packFile }))
+  on('prompt.compose', () => ({ sections: [] }))
+  const facts = { model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] } as const
+  const prompt = async () => (await $.prompt.compose(facts)).sections[0]!.text
+  const emotes = async (args: string) => JSON.stringify(await $.command.run({ command: 'emotes', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } }))
+
+  // Before any prompt was composed it can't know whether a guard skips it, so it says where that happens
+  expect(await emotes('tone chat')).toContain('Team and Enterprise')
+  const seen: Record<string, string> = { chat: await prompt() }
+  expect(await emotes('tone')).toContain('Tone is chat')
+  for (const mode of ['light', 'off']) {
+    const said = await emotes(`tone ${mode}`)
+    expect(said).toContain(`Tone is ${mode}, from your next message on.`)
+    expect(said).not.toContain('Enterprise')
+    seen[mode] = await prompt()
+    expect(await emotes('tone')).toContain(`Tone is ${mode}`)
+  }
+  expect(await emotes('tone loud')).toContain('Tone is off')
+  expect(seen.chat).toContain('talk like a Twitch chatter')
+  expect(seen.light).toContain('Keep your normal voice')
+  expect(seen.off).toContain('Do not start using them')
+  for (const text of Object.values(seen)) {
+    for (const must of ['never in code, comments, commit messages', 'bad news and errors are said plainly', 'the person seems upset', "user's own instructions win", 'no race-coded']) expect(text).toContain(must)
+    expect(text.split('The most used ones')[0]!.length < 1300).toBe(true)
+  }
+})
+
+test('the tone is chat on a fresh install', async ($, on) => {
+  mock.env(on, { TERM_PROGRAM: 'WezTerm', HOME: '/home/baj' })
+  mock.store(on)
+  on('fs.read', () => ({ value: packFile }))
+  on('prompt.compose', () => ({ sections: [] }))
+  const { sections } = await $.prompt.compose({ model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })
+  expect(sections[0]!.text).toContain('talk like a Twitch chatter')
+})
