@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Twitch emotes</title>
+<link rel="stylesheet" href="ui.css">
+<style>body { width: 280px } #copy, #try { width: 100%; margin-top: 8px }</style>
+<label>Draw emotes <input type="checkbox" id="on"></label>
+<form id="add">
+  <input id="what" placeholder="Twitch channel or 7TV emote" aria-label="Twitch channel, 7TV emote name or 7tv.app link" autocomplete="off" spellcheck="false" autofocus>
+  <button id="channel" value="channel">Add channel</button>
+  <button id="emote" value="emote">Add one emote</button>
+</form>
+<p id="said" role="status" hidden></p>
+<ul id="list"></ul>
+<button id="try">Try it in this chat</button>
+<button id="copy">Copy prompt</button>
+<p>The prompt makes the bot talk like Twitch chat. For every chat, it goes into the bot's custom instructions: <button id="setup" class="link">show me where</button></p>
+<script src="emotes.js"></script>
+<script src="match.js"></script>
+<script src="import.js"></script>
+<script src="prompt.js"></script>
+<script src="own.js"></script>
+<script src="popup.js"></script>

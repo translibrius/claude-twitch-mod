@@ -1,0 +1,19 @@
+:root { color-scheme: light dark; }
+body { margin: 14px; font: 14px/1.45 system-ui, sans-serif; }
+label { display: flex; justify-content: space-between; align-items: center; font-weight: 600; cursor: pointer; }
+#on { width: 18px; height: 18px; margin: 0; accent-color: #7c3aed; }
+button { padding: 8px; border: 0; border-radius: 6px; background: #7c3aed; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+button:hover { background: #6d28d9; }
+button:disabled { opacity: .5; cursor: default; }
+form { margin: 14px 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+#what { grid-column: 1 / 3; min-width: 0; padding: 7px 9px; border: 1px solid #8886; border-radius: 6px; font: inherit; }
+p { margin: 8px 0 0; font-size: 12px; opacity: .8; overflow-wrap: anywhere; }
+#said.bad { color: #e5484d; opacity: 1; }
+ul { margin: 10px 0 0; padding: 0; list-style: none; max-height: 190px; overflow-y: auto; }
+li { display: flex; align-items: center; gap: 4px; padding: 3px 0; }
+li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+li small { opacity: .7; }
+li button { padding: 1px 7px; background: none; color: inherit; font-weight: 400; }
+li button:hover { background: #8883; }
+button.link { padding: 0; background: none; color: inherit; font-weight: 400; text-decoration: underline; }
+button.link:hover { background: none; }

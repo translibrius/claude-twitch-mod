@@ -1,0 +1,13 @@
+/* !important: chat sites style every img in a reply (block, margins, rounded, max-width) */
+img.llm-emote {
+  display: inline-block !important;
+  height: 1.6em !important;
+  width: auto !important;
+  max-width: none !important;
+  /* Taller than the text but not than the line, so lines keep their height */
+  margin: -0.4em 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  vertical-align: middle !important;
+}

@@ -1,0 +1,215 @@
+{
+ "note": "Real answers from 2026-12-22, cut down to a few emotes",
+ "/v1/room/xqc": {
+  "room": {
+   "_id": 166895,
+   "twitch_id": 71092938,
+   "id": "xqc",
+   "display_name": "xQc",
+   "set": 166907
+  },
+  "sets": {
+   "166907": {
+    "id": 166907,
+    "emoticons": [
+     {
+      "id": 246878,
+      "name": "WideHard",
+      "hidden": false,
+      "modifier": false,
+      "urls": {
+       "1": "https://cdn.frankerfacez.com/emote/246878/1",
+       "2": "https://cdn.frankerfacez.com/emote/246878/2",
+       "4": "https://cdn.frankerfacez.com/emote/246878/4"
+      }
+     }
+    ]
+   }
+  }
+ },
+ "/v1/room/forsen": {
+  "room": {
+   "_id": 85275,
+   "twitch_id": 22484632,
+   "id": "forsen",
+   "display_name": "forsen",
+   "set": 85287
+  },
+  "sets": {
+   "85287": {
+    "id": 85287,
+    "emoticons": [
+     {
+      "id": 290052,
+      "name": "forsenWall",
+      "hidden": false,
+      "modifier": false,
+      "urls": {
+       "1": "https://cdn.frankerfacez.com/emote/290052/1",
+       "2": "https://cdn.frankerfacez.com/emote/290052/2",
+       "4": "https://cdn.frankerfacez.com/emote/290052/4"
+      }
+     },
+     {
+      "id": 185890,
+      "name": "EZY",
+      "hidden": false,
+      "modifier": false,
+      "urls": {
+       "1": "https://cdn.frankerfacez.com/emote/185890/1",
+       "2": "https://cdn.frankerfacez.com/emote/185890/2",
+       "4": "https://cdn.frankerfacez.com/emote/185890/4"
+      }
+     }
+    ]
+   }
+  }
+ },
+ "/v3/users/twitch/71092938": {
+  "id": "71092938",
+  "username": "xqc",
+  "emote_set": {
+   "id": "01JBFJ7JMP7ND89794FJBV34JV",
+   "emotes": [
+    {
+     "id": "01FNEXWQJG000FZADBM40VPG4E",
+     "name": "peepoClap",
+     "flags": 0,
+     "data": {
+      "id": "01FNEXWQJG000FZADBM40VPG4E",
+      "name": "peepoClap",
+      "flags": 0,
+      "listed": true,
+      "animated": true
+     }
+    },
+    {
+     "id": "01GGW4Q12000006EFJVBD45H63",
+     "name": "Okay",
+     "flags": 0,
+     "data": {
+      "id": "01GGW4Q12000006EFJVBD45H63",
+      "name": "ok",
+      "flags": 0,
+      "listed": true,
+      "animated": false
+     }
+    },
+    {
+     "id": "01GGNRT92800008C6YVGVV59D1",
+     "name": "danse",
+     "flags": 0,
+     "data": {
+      "id": "01GGNRT92800008C6YVGVV59D1",
+      "name": "danse",
+      "flags": 0,
+      "listed": true,
+      "animated": true
+     }
+    },
+    {
+     "id": "01GJKPKFN0000CV2WAPQD8XGE9",
+     "name": "!roulette",
+     "flags": 0,
+     "data": {
+      "id": "01GJKPKFN0000CV2WAPQD8XGE9",
+      "name": "GAMBA",
+      "flags": 0,
+      "listed": true,
+      "animated": true
+     }
+    },
+    {
+     "id": "01GNMDPAR00003C5ERVD9E0W5S",
+     "name": "AlienRave",
+     "flags": 0,
+     "data": {
+      "id": "01GNMDPAR00003C5ERVD9E0W5S",
+      "name": "AlienRave",
+      "flags": 0,
+      "listed": false,
+      "animated": true
+     }
+    },
+    {
+     "id": "01KAW5CJBCCTS32AZQHR176XZF",
+     "name": "???",
+     "flags": 0,
+     "data": {
+      "id": "01KAW5CJBCCTS32AZQHR176XZF",
+      "name": "???",
+      "flags": 0,
+      "listed": true,
+      "animated": false
+     }
+    },
+    {
+     "id": "01KBFBZ5CSWYS6VVB194C6DKV5",
+     "name": "WHAT?",
+     "flags": 0,
+     "data": {
+      "id": "01KBFBZ5CSWYS6VVB194C6DKV5",
+      "name": "WHAT",
+      "flags": 0,
+      "listed": true,
+      "animated": true
+     }
+    }
+   ]
+  }
+ },
+ "/3/cached/users/twitch/71092938": {
+  "id": "5717c985b017b9d058fad265",
+  "bots": [
+   "xqcbot"
+  ],
+  "avatar": "https://static-cdn.jtvnw.net/jtv_user_pictures/xqc-profile_image-9298dca608632101-300x300.jpeg",
+  "channelEmotes": [],
+  "sharedEmotes": []
+ },
+ "/3/cached/users/twitch/22484632": {
+  "id": "555943515393e61c772ee968",
+  "channelEmotes": [
+   {
+    "id": "5f3eb452b2efd65d77e867ed",
+    "code": "forsenBlunder",
+    "imageType": "png",
+    "animated": false,
+    "userId": "555943515393e61c772ee968"
+   },
+   {
+    "id": "5f593428aa6fe06bfb601eb1",
+    "code": "forsenBucket",
+    "imageType": "png",
+    "animated": false,
+    "userId": "555943515393e61c772ee968"
+   }
+  ],
+  "sharedEmotes": [
+   {
+    "id": "54fa92ee01e468494b85b553",
+    "code": "RebeccaBlack",
+    "imageType": "png",
+    "animated": false,
+    "user": {
+     "id": "5561169bd6b9d206222a8c19",
+     "name": "nightdev",
+     "displayName": "NightDev",
+     "providerId": "29045896"
+    }
+   },
+   {
+    "id": "5590b223b344e2c42a9e28e3",
+    "code": "EZ",
+    "imageType": "png",
+    "animated": false,
+    "user": {
+     "id": "558f7862b344e2c42a9e2822",
+     "name": "helloboat",
+     "displayName": "helloboat",
+     "providerId": "39819556"
+    }
+   }
+  ]
+ }
+}

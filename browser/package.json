@@ -1,0 +1,7 @@
+{
+  "name": "llm-twitch-emotes",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test test/*.test.js" },
+  "devDependencies": { "react": "18.3.1", "react-dom": "18.3.1" }
+}

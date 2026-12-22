@@ -2,3 +2,7 @@
 tsconfig.json
 __pycache__/
 .venv/
+browser/node_modules/
+browser/.cache/
+browser/ext/emotes/
+browser/shots/

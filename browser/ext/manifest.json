@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "Twitch Emotes for AI Chats",
+  "version": "0.1.0",
+  "description": "Draws KEKW, catJAM and 720 other emotes, animated, in ChatGPT, Claude and Gemini replies.",
+  "minimum_chrome_version": "121",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "twitch-emotes@translibrius.github.io",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  },
+  "icons": { "16": "icon16.png", "48": "icon48.png", "128": "icon128.png" },
+  "action": { "default_popup": "popup.html", "default_title": "Twitch emotes" },
+  "permissions": ["storage"],
+  "host_permissions": ["https://cdn.betterttv.net/*"],
+  "background": { "service_worker": "background.js", "scripts": ["import.js", "background.js"] },
+  "content_scripts": [
+    {
+      "matches": ["https://chatgpt.com/*", "https://claude.ai/*", "https://gemini.google.com/*"],
+      "js": ["sites.js", "emotes.js", "match.js", "content.js"],
+      "css": ["content.css"]
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["emotes/*.webp"],
+      "matches": ["https://chatgpt.com/*", "https://claude.ai/*", "https://gemini.google.com/*"]
+    }
+  ]
+}
