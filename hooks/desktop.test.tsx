@@ -45,12 +45,14 @@ const FONT = fakeFont()
 const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes))
 
 /** A data dir as the released pack leaves it: no strikes folder. Returns the font reads made. */
-function dataDir(on: On, { hasFont = true } = {}): { offset?: number; length?: number }[] {
+function dataDir(on: On, { hasFont = true, anims = {} as Record<string, number[]> } = {}): { offset?: number; length?: number }[] {
   const reads: { offset?: number; length?: number }[] = []
   on('fs.read', (_, e) => {
     const path = e.path.replaceAll('\\', '/')
     if (path.endsWith('/.twitch-emotes/emotes.json')) return { value: JSON.stringify({ cells: 3, glyphs: GLYPHS }) }
     if (path.endsWith('/.twitch-emotes/generation')) return { value: '7\n' }
+    if (path.endsWith('/.twitch-emotes/anim.json') && Object.keys(anims).length > 0) return { value: JSON.stringify(anims) }
+    if (path.endsWith('/.twitch-emotes/anim.bin')) return { value: { base64: btoa('w'.repeat(e.length!)) } }
     if (!hasFont || !path.endsWith('/.twitch-emotes/font-7/TwitchEmotes.ttf')) throw new Error(`unexpected read of ${path}`)
     reads.push(e)
     return { value: { base64: base64(FONT.subarray(e.offset!, e.offset! + e.length!)) } }
@@ -146,6 +148,51 @@ test('the app gets pictures beside the paragraph, read once', async ($, on) => {
   await ui.redraw({ text: 'intro\n\nit works Pepega Clap\n\nmore and more', isFirstOfReply: true })
   expect(await ui.findAll({ type: 'Image' })).toHaveLength(2)
   expect(reads.length).toBe(before)
+  await ui.unmount()
+})
+
+test('an animated emote plays its strip, a still one stays a picture', async ($, on) => {
+  mock.env(on, APP)
+  mock.store(on)
+  dataDir(on, { anims: { KEKW: [10, 300, 6, 400], Pog: [] } })
+  const ui = await $.ui.mount(message('yo KEKW Pog Clap'))
+  const [svg, ...rest] = await ui.findAll({ type: 'Svg' })
+  expect(rest).toHaveLength(0)
+  expect(svg!.props.alt).toBe('KEKW')
+  expect(svg!.props.source).toContain('translateX(-264px)')
+  expect(svg!.props.source).toContain('400ms steps(6) infinite')
+  expect(svg!.props.source).toContain(`base64,${btoa('w'.repeat(300))}"`)
+  expect((await ui.findAll({ type: 'Image' })).map(i => i.props.alt)).toEqual(['Pog', 'Clap'])
+  await ui.unmount()
+})
+
+for (const [entrypoint, want] of [['claude-desktop', ['anim.bin', 'anim.json']], ['cli', []]] as const) {
+  test(`${entrypoint}: ${want.length > 0 ? 'fetches the animations it lacks, index last' : 'leaves the animations alone'}`, async ($, on) => {
+    mock.env(on, { ...APP, CLAUDE_CODE_ENTRYPOINT: entrypoint })
+    mock.store(on)
+    dataDir(on)
+    on('fs.write', () => ({ value: undefined }))
+    const got: string[] = []
+    on('process.run', (_, e) => {
+      got.push(e.argv.at(-1)!.split('/').at(-1)!)
+      return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    })
+    on('command.register', () => ({ value: undefined }) as never)
+    on('tool.register', () => ({ value: undefined }) as never)
+    on('session.start', (_, e) => ({ cwd: e.cwd }) as never)
+    await $.session.start({ source: 'startup', cwd: '/home/baj' } as never)
+    for (let i = 0; i < 50 && got.length < want.length; i++) await Promise.resolve()
+    expect(got).toEqual([...want])
+  })
+}
+
+test('strips past what one drawing may hold fall back to stills', async ($, on) => {
+  mock.env(on, APP)
+  mock.store(on)
+  dataDir(on, { anims: { KEKW: [0, 20_000, 30, 2000] } })
+  const ui = await $.ui.mount(message(Array(10).fill('yo KEKW').join('\n\n')))
+  expect(await ui.findAll({ type: 'Svg' })).toHaveLength(3)
+  expect(await ui.findAll({ type: 'Image' })).toHaveLength(7)
   await ui.unmount()
 })
 

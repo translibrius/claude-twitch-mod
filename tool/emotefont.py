@@ -8,6 +8,7 @@
   emotefont.py build [--top N] [--ffz N]   fetch core.txt + the most used 7TV / FFZ emotes, build
   emotefont.py add NAME [URL] [@FRAME]     add one emote (looked up on 7TV by name unless URL given)
   emotefont.py list                        names the font has
+  emotefont.py anim                        pack the animations the desktop app plays (build and add do it too)
 
 A terminal can't inline images everywhere (ConPTY eats the escapes), but every terminal can
 draw a font. So each emote is a glyph in Supplementary PUA-B (U+100000 + registry index).
@@ -23,6 +24,7 @@ Everything lands in ~/.twitch-emotes (or $TWITCH_EMOTES_DIR):
   emotes.json             what the Claude Code mod reads
   registry.json           index -> emote. Append-only, so codepoints never move
   block.txt               names you never want swapped, one per line
+  anim.bin, anim.json     film strips of the animated emotes, see make_strip
 """
 import argparse, hashlib, io, json, math, os, re, sys, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -189,6 +191,84 @@ def load_strikes(data, registry):
     return [r if isinstance(r, bytes) else None for r in results]
 
 
+STRIP_PX = 44  # drawn at 22 CSS px, so 2x displays stay sharp
+STRIP_BYTES = 20_000  # the app allows ~100k characters per message, and base64 adds a third
+
+
+def make_strip(src):
+    """(webp, frames, ms) with every frame side by side, or None for a still emote.
+
+    The mod slides the strip through an SVG window one frame at a time. Frames are sampled evenly
+    in time, since CSS steps() all last equally long.
+    """
+    if not src.startswith(("http://", "https://")):
+        raw = Path(src).read_bytes()
+    else:
+        raw = http(src.replace("_static.png", ".webp") if "cdn.7tv.app" in src else src)
+    img = Image.open(io.BytesIO(raw))
+    count = getattr(img, "n_frames", 1)
+    if count < 2:
+        return None
+    frames, ends, box, ms = [], [], None, 0
+    for k in range(count):
+        img.seek(k)
+        frame = img.convert("RGBA")
+        ms += img.info.get("duration") or 100
+        frames.append(frame)
+        ends.append(ms)
+        b = frame.getchannel("A").getbbox()
+        if b:  # one crop for all frames, or the emote would jitter
+            box = b if box is None else (min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]), max(box[3], b[3]))
+    if box is None:
+        return None
+    scale = STRIP_PX / max(box[2] - box[0], box[3] - box[1])
+    w, h = max(1, round((box[2] - box[0]) * scale)), max(1, round((box[3] - box[1]) * scale))
+    small = [f.crop(box).resize((w, h), Image.LANCZOS) for f in frames]
+    n = max(2, min(round(ms / 1000 * 20), 90))
+    while True:
+        strip = Image.new("RGBA", (STRIP_PX * n, STRIP_PX), (0, 0, 0, 0))
+        for i in range(n):
+            k = next(j for j, end in enumerate(ends) if end > i * ms / n)
+            strip.paste(small[k], (i * STRIP_PX + (STRIP_PX - w) // 2, (STRIP_PX - h) // 2))
+        out = io.BytesIO()
+        strip.save(out, "WEBP", quality=70, method=4)
+        if out.tell() <= STRIP_BYTES or n <= 8:
+            return out.getvalue(), n, ms
+        # Too heavy: fewer frames, by about as much as it is over
+        n = max(8, min(n - 1, int(n * STRIP_BYTES / out.tell())))
+
+
+def write_anims(data, entries):
+    """Appends strips to anim.bin; anim.json says where each is: name -> [offset, length, frames, ms], [] for a still."""
+    index_file, bin_file = data / "anim.json", data / "anim.bin"
+    index = json.loads(index_file.read_text(encoding="utf-8")) if index_file.exists() else {}
+
+    def one(entry):
+        try:
+            return make_strip(entry["src"])
+        except Exception as e:
+            return f"{type(e).__name__}: {e}"
+
+    with ThreadPoolExecutor(8) as pool, open(bin_file, "ab") as f:
+        for entry, got in zip(entries, pool.map(one, entries)):
+            if isinstance(got, str):
+                print(f"  no animation for {entry['name']}: {got}", file=sys.stderr)
+            elif got is None:
+                index[entry["name"]] = []
+            else:
+                strip, frames, ms = got
+                index[entry["name"]] = [f.tell(), len(strip), frames, ms]
+                f.write(strip)
+    index_file.write_text(json.dumps(index), encoding="utf-8")
+    print(f"{sum(1 for v in index.values() if v)} animated ({bin_file.stat().st_size / 1048576:.1f} MiB)")
+
+
+def missing_anims(data, registry):
+    index_file = data / "anim.json"
+    have = json.loads(index_file.read_text(encoding="utf-8")) if index_file.exists() else {}
+    return [e for e in registry if e["name"] not in have]
+
+
 def build_font(pngs, out_path, bearing):
     glyph_names = [f"e{i:05d}" for i in range(len(pngs))]
     order = [".notdef"] + glyph_names
@@ -316,6 +396,7 @@ def main():
     a.add_argument("name")
     a.add_argument("rest", nargs="*", metavar="URL|@FRAME")
     sub.add_parser("list", help="print the emote names")
+    sub.add_parser("anim", help="pack the animations that are missing")
     args = ap.parse_args()
 
     data = args.dir
@@ -326,6 +407,10 @@ def main():
 
     if args.cmd == "list":
         print(" ".join(e["name"] for e in registry))
+        return
+
+    if args.cmd == "anim":
+        write_anims(data, missing_anims(data, registry))
         return
 
     if args.cmd == "add":
@@ -339,6 +424,10 @@ def main():
         else:
             print(f"added {args.name}")
         write_outputs(data, registry, cfg)
+        # The new one, plus all others if this pack has no animations yet: a half-filled index would
+        # keep the mod from downloading the rest
+        todo = missing_anims(data, registry)
+        write_anims(data, todo + [e for e in registry if e["name"] == args.name and e not in todo])
         return
 
     if args.cell_aspect:
@@ -360,6 +449,7 @@ def main():
         added = sum(upsert(registry, name, src, None, override=False) for name, src in fetched if words.looks_like_emote(name))
         print(f"{len(core)} core + {added} new from the top lists")
     write_outputs(data, registry, cfg)
+    write_anims(data, missing_anims(data, registry))
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 import { splitBlocks } from './blocks'
-import { drawBlocks } from './draw'
+import { drawBlocks, type Strip } from './draw'
 import { emotify, padFor } from './emotify'
 import { findTable, strikeLookup } from './strikes'
 
@@ -10,6 +10,8 @@ const MARK = 'twitch-emotes'
 const PROMPT_EMOTES = 150
 
 type Pack = { cells: number; glyphs: Record<string, string> }
+/** name -> [offset in anim.bin, length, frames, ms], [] for an emote that does not move */
+type Anims = Record<string, number[]>
 type Font = { path: string; images: number; find: ReturnType<typeof strikeLookup> }
 
 // wezterm.lua in the data dir. The user's config calls it once; everything that can change
@@ -45,6 +47,8 @@ let hasFont: boolean | undefined
 let isOn: boolean | undefined
 let font: Promise<Font> | undefined
 let pngs = new Map<string, string>()
+let anims: Promise<Anims> | undefined
+let strips = new Map<string, Strip>()
 
 async function dataDir($: EngineInterface): Promise<string> {
   if (dir === undefined) {
@@ -111,14 +115,50 @@ async function loadPng($: EngineInterface, name: string, glyph: string): Promise
   }
 }
 
+/** The emote's film strip, if it is an animated one. Without it the still picture is drawn. */
+async function loadStrip($: EngineInterface, name: string): Promise<void> {
+  const cache = strips
+  if (cache.has(name)) return
+  try {
+    const d = await dataDir($)
+    const [offset, length, frames, ms] = (await (anims ??= $.fs.read(`${d}/anim.json`).then(text => JSON.parse(text) as Anims)))[name] ?? []
+    if (offset === undefined || length === undefined || frames === undefined || ms === undefined) return
+    const { base64 } = await $.fs.read(`${d}/anim.bin`, { as: 'bytes', offset, length })
+    cache.set(name, { webp: base64, frames, ms })
+  } catch {
+    // No animations here (an older pack, or the terminal only): stills are fine
+  }
+}
+
 /** First run: pull the prebuilt font pack. $.fs only writes text, so curl does the binary. */
 async function downloadPack($: EngineInterface): Promise<string | undefined> {
-  const d = await dataDir($)
-  for (const [file, to] of [
+  const failed = await download($, [
     ['TwitchEmotes.ttf', 'font-1/TwitchEmotes.ttf'],
     ['registry.json', 'registry.json'],
     ['emotes.json', 'emotes.json'],
-  ] as const) {
+  ])
+  // Last, so a wezterm already watching it reloads onto a font that is there
+  if (failed === undefined) await $.fs.write(`${await dataDir($)}/generation`, '1')
+  return failed
+}
+
+/** Only the desktop app plays them, so only it fetches them. The index goes last: it is what says they are there. */
+async function downloadAnims($: EngineInterface): Promise<void> {
+  try {
+    await $.fs.read(`${await dataDir($)}/anim.json`)
+    return
+  } catch {
+    // not here yet
+  }
+  if ((await download($, [['anim.bin', 'anim.bin'], ['anim.json', 'anim.json']])) !== undefined) return
+  anims = undefined
+  strips = new Map()
+  $.ui.invalidate('ui.render')
+}
+
+async function download($: EngineInterface, files: readonly (readonly [string, string])[]): Promise<string | undefined> {
+  const d = await dataDir($)
+  for (const [file, to] of files) {
     try {
       const got = await $.process.run(['curl', '-fsSL', '--create-dirs', '-o', `${d}/${to}`, `${PACK}/${file}`], { timeoutMs: 120_000 })
       if (got.exitCode !== 0) return `could not download ${file}: ${got.stderr.trim()}`
@@ -126,8 +166,6 @@ async function downloadPack($: EngineInterface): Promise<string | undefined> {
       return `could not run curl: ${String(error)}`
     }
   }
-  // Last, so a wezterm already watching it reloads onto a font that is there
-  await $.fs.write(`${d}/generation`, '1')
   return undefined
 }
 
@@ -184,6 +222,8 @@ async function addEmote($: EngineInterface, args: readonly string[]): Promise<st
   if (ok) {
     font = undefined
     pngs = new Map()
+    anims = undefined
+    strips = new Map()
     await loadPack($)
     $.ui.invalidate('ui.render')
   }
@@ -232,6 +272,8 @@ export const register: Register = on => {
       const cfg = await wezConfig($)
       if (cfg !== undefined && !cfg.text.includes(MARK)) $.ui.log('one step left: run /emotes setup (adds two lines to your wezterm config)')
     }
+    // Not awaited, it is 6 MB. Stills until it lands
+    if (pack !== undefined && (await $.env.get('CLAUDE_CODE_ENTRYPOINT')) === 'claude-desktop') void downloadAnims($).catch(() => {})
     // Not awaited: a first build takes ~15s and the session shouldn't sit on it
     if (term === 'zed' && pack !== undefined) {
       void zedSync($).then(said => { if (said) $.ui.log(said) }).catch(() => {})
@@ -318,11 +360,11 @@ export const register: Register = on => {
       const glyphs = (pack ?? (await loadPack($)))?.glyphs ?? {}
       const wanted = splitBlocks(e.props.text, name => Object.hasOwn(glyphs, name))
       if (wanted === undefined) return next(e)
-      await Promise.all([...new Set(wanted.flatMap(b => b.emotes))].map(name => loadPng($, name, glyphs[name]!)))
+      await Promise.all([...new Set(wanted.flatMap(b => b.emotes))].flatMap(name => [loadPng($, name, glyphs[name]!), loadStrip($, name)]))
       // Cut again by what loaded, so an emote without a picture stays in the text as its name
       const blocks = splitBlocks(e.props.text, name => pngs.has(name))
       if (blocks === undefined) return next(e)
-      return drawBlocks($.ui.resolve(e), blocks, pngs)
+      return drawBlocks($.ui.resolve(e), blocks, pngs, strips)
     }
     if (e.surface !== 'terminal' || !(await enabled($))) return next(e)
     const p = pack ?? (await loadPack($))
